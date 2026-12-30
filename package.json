@@ -4,5 +4,5 @@
   "description": "Real-time chat with rooms using Node.js and Socket.IO",
   "main": "server.js",
   "scripts": { "start": "node server.js" },
-  "dependencies": { "express": "^4.21.0", "socket.io": "^4.8.0" }
+  "dependencies": { "express": "^4.21.0", "mongodb": "^6.10.0", "socket.io": "^4.8.0" }
 }

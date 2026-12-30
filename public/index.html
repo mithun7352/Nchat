@@ -30,7 +30,9 @@
     <h2>Join Chat</h2>
     <input id="name" placeholder="Your name" maxlength="20" required>
     <input id="room" placeholder="Room (default: general)" maxlength="30">
+    <input id="password" type="password" placeholder="Password" required>
     <button>Join</button>
+    <div id="error" role="alert" style="color:#c0262d;font-size:13px"></div>
   </form>
 
   <main id="chat" class="card" hidden>
@@ -66,7 +68,14 @@
 
   function join() {
     socket.emit('join', me, (res) => {
-      if (!res.ok) { me = null; return; }
+      if (!res.ok) {
+        me = null;
+        $('chat').hidden = true;
+        $('login').hidden = false;
+        $('error').textContent = res.error;
+        return;
+      }
+      $('error').textContent = '';
       $('login').hidden = true;
       $('chat').hidden = false;
       $('title').textContent = '# ' + res.room;
@@ -78,7 +87,7 @@
 
   $('login').onsubmit = (e) => {
     e.preventDefault();
-    me = { name: $('name').value, room: $('room').value };
+    me = { name: $('name').value, room: $('room').value, password: $('password').value };
     join();
   };
   socket.on('connect', () => me && join()); // rejoin after reconnect

@@ -2,6 +2,20 @@ const express = require('express');
 const http = require('http');
 const path = require('path');
 const { Server } = require('socket.io');
+const { MongoClient } = require('mongodb');
+const crypto = require('crypto');
+
+// Secrets come from environment variables, never from the code
+const { MONGODB_URI, APP_PASSWORD } = process.env;
+if (!MONGODB_URI || !APP_PASSWORD) {
+  console.error('Set MONGODB_URI and APP_PASSWORD environment variables');
+  process.exit(1);
+}
+const hash = (v) => crypto.createHash('sha256').update(String(v)).digest();
+const passwordOk = (v) => crypto.timingSafeEqual(hash(v), hash(APP_PASSWORD));
+let fails = 0; // wrong passwords in the current minute
+setInterval(() => (fails = 0), 60000).unref();
+let messages; // MongoDB collection
 
 const app = express();
 const server = http.createServer(app);
@@ -9,7 +23,6 @@ const io = new Server(server, { maxHttpBufferSize: 1e5 });
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-const history = new Map(); // room -> last 50 messages (memory only)
 const clean = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 function sendUsers(room) {
@@ -18,26 +31,45 @@ function sendUsers(room) {
 }
 
 io.on('connection', (socket) => {
-  socket.on('join', (data, ack) => {
-    if (typeof ack !== 'function' || socket.data.room) return;
+  socket.on('join', async (data, ack) => {
+    if (typeof ack !== 'function' || socket.data.room || socket.data.joining) return;
+    if (fails >= 20) return ack({ ok: false, error: 'Too many wrong attempts. Try after a minute.' });
+    if (!passwordOk(data?.password)) {
+      fails++;
+      return ack({ ok: false, error: 'Wrong password' });
+    }
     const name = clean(data?.name, 20);
     const room = clean(data?.room, 30).toLowerCase() || 'general';
-    if (!name) return ack({ ok: false });
-    Object.assign(socket.data, { name, room });
-    socket.join(room);
-    ack({ ok: true, room, history: history.get(room) || [] });
-    socket.to(room).emit('system', `${name} joined`);
-    sendUsers(room);
+    if (!name) return ack({ ok: false, error: 'Enter your name' });
+    socket.data.joining = true;
+    try {
+      const history = await messages.find({ room }, { projection: { _id: 0 } })
+        .sort({ time: -1 }).limit(50).toArray();
+      if (!socket.connected) return;
+      Object.assign(socket.data, { name, room });
+      socket.join(room);
+      ack({ ok: true, room, history: history.reverse() });
+      socket.to(room).emit('system', `${name} joined`);
+      sendUsers(room);
+    } catch (err) {
+      console.error(err.message);
+      ack({ ok: false, error: 'Database error, try again' });
+    } finally {
+      socket.data.joining = false;
+    }
   });
 
-  socket.on('message', (text) => {
+  socket.on('message', async (text) => {
     const { name, room } = socket.data;
     const body = clean(text, 500);
     if (!room || !body) return;
     const msg = { id: socket.id, name, text: body, time: Date.now() };
-    const list = history.get(room) || [];
-    history.set(room, [...list, msg].slice(-50));
     io.to(room).emit('message', msg);
+    try {
+      await messages.insertOne({ ...msg, room });
+    } catch (err) {
+      console.error(err.message);
+    }
   });
 
   socket.on('typing', () => {
@@ -54,4 +86,13 @@ io.on('connection', (socket) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Chat app: http://localhost:${PORT}`));
+(async () => {
+  const client = new MongoClient(MONGODB_URI);
+  await client.connect();
+  messages = client.db('nchat').collection('messages');
+  await messages.createIndex({ room: 1, time: -1 });
+  server.listen(PORT, () => console.log(`Chat app: http://localhost:${PORT}`));
+})().catch((err) => {
+  console.error('MongoDB connection failed:', err.message);
+  process.exit(1);
+});

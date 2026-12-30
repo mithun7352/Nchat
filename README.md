@@ -8,5 +8,6 @@ Real-time chat: rooms, online users, typing indicator, last 50 messages per room
 3. `npm start`
 4. Open http://localhost:3000 in two tabs
 
-Messages are kept in memory and are lost on server restart.
-There is no password login, so add one before using it for anything private.
+Messages are saved in MongoDB.
+
+Required environment variables: `MONGODB_URI` and `APP_PASSWORD`. Never commit them.
