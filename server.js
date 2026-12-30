@@ -30,6 +30,10 @@ function sendUsers(room) {
   io.to(room).emit('users', [...ids].map((id) => io.sockets.sockets.get(id).data.name));
 }
 
+const callRoom = (room) => `call:${room}`;
+const callIds = (room) => [...(io.sockets.adapter.rooms.get(callRoom(room)) || [])];
+const callStatus = (room) => io.to(room).emit('call-active', { count: callIds(room).length });
+
 io.on('connection', (socket) => {
   socket.on('join', async (data, ack) => {
     if (typeof ack !== 'function' || socket.data.room || socket.data.joining) return;
@@ -51,6 +55,7 @@ io.on('connection', (socket) => {
       ack({ ok: true, room, history: history.reverse() });
       socket.to(room).emit('system', `${name} joined`);
       sendUsers(room);
+      socket.emit('call-active', { count: callIds(room).length });
     } catch (err) {
       console.error(err.message);
       ack({ ok: false, error: 'Database error, try again' });
@@ -70,6 +75,41 @@ io.on('connection', (socket) => {
     } catch (err) {
       console.error(err.message);
     }
+  });
+
+  socket.on('call-join', (ack) => {
+    const { room } = socket.data;
+    if (!room || typeof ack !== 'function') return;
+    const ids = callIds(room).filter((id) => id !== socket.id);
+    if (ids.length >= 4) return ack({ ok: false, error: 'Call is full (max 4)' });
+    socket.join(callRoom(room));
+    ack({ ok: true, peers: ids.map((id) => ({ id, name: io.sockets.sockets.get(id).data.name })) });
+    callStatus(room);
+  });
+
+  // relay only between two people who are in the same call
+  socket.on('signal', (data) => {
+    const { room, name } = socket.data;
+    const ids = room ? callIds(room) : [];
+    if (!ids.includes(socket.id) || !ids.includes(data?.to)) return;
+    io.to(data.to).emit('signal', { from: socket.id, name, description: data.description, candidate: data.candidate });
+  });
+
+  function leaveCall() {
+    const { room } = socket.data;
+    if (!room) return;
+    socket.leave(callRoom(room));
+    socket.to(callRoom(room)).emit('call-left', socket.id);
+    callStatus(room);
+  }
+  socket.on('call-leave', leaveCall);
+  socket.on('call-ring', (video) => {
+    const { room, name } = socket.data;
+    if (!room || !socket.rooms.has(callRoom(room))) return;
+    socket.to(room).except(callRoom(room)).emit('incoming-call', { name, video: !!video });
+  });
+  socket.on('disconnecting', () => {
+    if (socket.rooms.has(callRoom(socket.data.room))) leaveCall();
   });
 
   socket.on('typing', () => {
