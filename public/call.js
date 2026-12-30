@@ -106,7 +106,12 @@
     button.textContent = t.enabled ? on : off;
   }
 
-  socket.on('call-left', drop);
+  // when the last other person leaves, end the call here too
+  socket.on('call-left', (id) => {
+    if (!peers.has(id)) return;
+    drop(id);
+    if (!peers.size) end();
+  });
   socket.on('call-active', ({ count }) => {
     $('banner').hidden = !count || !!stream;
     $('banner').textContent = `Call in progress (${count}). Tap Audio or Video to join.`;
