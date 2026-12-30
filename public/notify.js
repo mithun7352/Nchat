@@ -5,11 +5,28 @@
   const sw = navigator.serviceWorker?.register('/sw.js').catch(() => null);
 
   // Browsers allow sound and permission prompts only after a tap, so set up on Join
+  let permission = Promise.resolve();
   $('login').addEventListener('submit', () => {
     audio ||= new AudioContext();
     audio.resume();
-    if (window.Notification?.permission === 'default') Notification.requestPermission();
+    if (window.Notification?.permission === 'default') permission = Notification.requestPermission();
   });
+
+  window.subscribePush = async (key) => {
+    try {
+      await permission;
+      if (window.Notification?.permission !== 'granted') return;
+      await sw;
+      const reg = await navigator.serviceWorker.ready;
+      const raw = atob(key.replace(/-/g, '+').replace(/_/g, '/'));
+      const applicationServerKey = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      const sub = await reg.pushManager.getSubscription() ||
+        await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+      socket.emit('push-subscribe', sub.toJSON());
+    } catch (err) {
+      console.warn('Push not available:', err.message);
+    }
+  };
 
   function beep(freq, at, length) {
     if (!audio) return;

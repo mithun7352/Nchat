@@ -4,6 +4,7 @@ const path = require('path');
 const { Server } = require('socket.io');
 const { MongoClient } = require('mongodb');
 const crypto = require('crypto');
+const setupPush = require('./push');
 
 // Secrets come from environment variables, never from the code
 const { MONGODB_URI, APP_PASSWORD } = process.env;
@@ -16,6 +17,7 @@ const passwordOk = (v) => crypto.timingSafeEqual(hash(v), hash(APP_PASSWORD));
 let fails = 0; // wrong passwords in the current minute
 setInterval(() => (fails = 0), 60000).unref();
 let messages; // MongoDB collection
+let push;
 
 const app = express();
 const server = http.createServer(app);
@@ -52,7 +54,7 @@ io.on('connection', (socket) => {
       if (!socket.connected) return;
       Object.assign(socket.data, { name, room });
       socket.join(room);
-      ack({ ok: true, room, history: history.reverse() });
+      ack({ ok: true, room, history: history.reverse(), pushKey: push.publicKey });
       socket.to(room).emit('system', `${name} joined`);
       sendUsers(room);
       socket.emit('call-active', { count: callIds(room).length });
@@ -70,8 +72,20 @@ io.on('connection', (socket) => {
     if (!room || !body) return;
     const msg = { id: socket.id, name, text: body, time: Date.now() };
     io.to(room).emit('message', msg);
+    push.send(room, socket.data.endpoint, { title: `${name} (${room})`, body, tag: 'message' }, 3600)
+      .catch((err) => console.error(err.message));
     try {
       await messages.insertOne({ ...msg, room });
+    } catch (err) {
+      console.error(err.message);
+    }
+  });
+
+  socket.on('push-subscribe', async (subscription) => {
+    const { room } = socket.data;
+    if (!room) return;
+    try {
+      socket.data.endpoint = await push.save(subscription, room);
     } catch (err) {
       console.error(err.message);
     }
@@ -107,6 +121,9 @@ io.on('connection', (socket) => {
     const { room, name } = socket.data;
     if (!room || !socket.rooms.has(callRoom(room))) return;
     socket.to(room).except(callRoom(room)).emit('incoming-call', { name, video: !!video });
+    push.send(room, socket.data.endpoint, {
+      title: `Incoming ${video ? 'video' : 'audio'} call`, body: `${name} is calling in ${room}`, tag: 'call',
+    }, 30).catch((err) => console.error(err.message));
   });
   socket.on('disconnecting', () => {
     if (socket.rooms.has(callRoom(socket.data.room))) leaveCall();
@@ -131,6 +148,7 @@ const PORT = process.env.PORT || 3000;
   await client.connect();
   messages = client.db('nchat').collection('messages');
   await messages.createIndex({ room: 1, time: -1 });
+  push = await setupPush(client.db('nchat'));
   server.listen(PORT, () => console.log(`Chat app: http://localhost:${PORT}`));
 })().catch((err) => {
   console.error('MongoDB connection failed:', err.message);

@@ -3,7 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chat App</title>
+<title>Nchat</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#2f6df6">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <style>
   * { box-sizing: border-box; margin: 0; }
   body { font-family: system-ui, sans-serif; background: #eef1f6; color: #1c2430; height: 100dvh; display: grid; place-items: center; }
@@ -104,6 +108,8 @@
         return;
       }
       $('error').textContent = '';
+      localStorage.setItem('nchat', JSON.stringify({ name: me.name, room: me.room }));
+      window.subscribePush?.(res.pushKey);
       $('login').hidden = true;
       $('chat').hidden = false;
       $('title').textContent = '# ' + res.room;
@@ -112,6 +118,11 @@
       $('text').focus();
     });
   }
+
+  try { // remember name and room (not the password)
+    const saved = JSON.parse(localStorage.getItem('nchat'));
+    if (saved) { $('name').value = saved.name; $('room').value = saved.room; }
+  } catch {}
 
   $('login').onsubmit = (e) => {
     e.preventDefault();
