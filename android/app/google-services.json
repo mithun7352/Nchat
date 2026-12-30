@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1061063621114",
+    "project_id": "nchat-fb4a5",
+    "storage_bucket": "nchat-fb4a5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1061063621114:android:34ea63132e51abad32cc43",
+        "android_client_info": {
+          "package_name": "com.mithun.nchat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBlmp97TEqnnoCUpzs6toxKRtYyaeMekh0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

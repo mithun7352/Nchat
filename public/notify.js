@@ -12,7 +12,57 @@
     if (window.Notification?.permission === 'default') permission = Notification.requestPermission();
   });
 
+  const app = window.NchatAndroid;
+  let joined = null; // details of the chat we are in
+
+  // Accept was pressed on the Android call screen: join the room, then the call
+  window.answerFromApp = () => {
+    const [kind, room] = (app?.takeAnswer() || '').split('|');
+    if (!kind) return;
+    const button = kind === 'video' ? 'videoCall' : 'audioCall';
+    if (joined && $('title').textContent === `# ${room}`) return $(button).click();
+    const saved = JSON.parse(localStorage.getItem('nchat-app') || 'null');
+    if (!saved) return;
+    if (joined) { // joined another room: reload and join the right one
+      localStorage.setItem('nchat-app', JSON.stringify({ ...saved, room, answer: kind }));
+      return location.reload();
+    }
+    autoJoin({ ...saved, room }, button);
+  };
+
+  function autoJoin(saved, button) {
+    $('name').value = saved.name;
+    $('room').value = saved.room;
+    $('password').value = saved.password;
+    window.answerButton = button;
+    $('login').requestSubmit();
+  }
+
+  window.onFcmToken = (token) => socket.emit('device-token', token);
+
+  // inside the Android app only: stay logged in, so a call can be answered in one tap
+  if (app) {
+    socket.once('connect', () => {
+      const saved = JSON.parse(localStorage.getItem('nchat-app') || 'null');
+      const [kind, room] = (app.takeAnswer() || '').split('|');
+      if (!saved) return;
+      const answer = kind || saved.answer;
+      const button = answer && (answer === 'video' ? 'videoCall' : 'audioCall');
+      autoJoin({ ...saved, room: room || saved.room }, button);
+    });
+  }
+
   window.subscribePush = async (key) => {
+    if (app) {
+      joined = true;
+      localStorage.setItem('nchat-app', JSON.stringify({
+        name: $('name').value, room: $('room').value, password: $('password').value,
+      }));
+      app.register();
+      if (window.answerButton) $(window.answerButton).click();
+      window.answerButton = null;
+      return;
+    }
     try {
       await permission;
       if (window.Notification?.permission !== 'granted') return;

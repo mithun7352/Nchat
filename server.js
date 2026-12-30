@@ -5,6 +5,7 @@ const { Server } = require('socket.io');
 const { MongoClient } = require('mongodb');
 const crypto = require('crypto');
 const setupPush = require('./push');
+const setupFcm = require('./fcm');
 
 // Secrets come from environment variables, never from the code
 const { MONGODB_URI, APP_PASSWORD } = process.env;
@@ -18,6 +19,8 @@ let fails = 0; // wrong passwords in the current minute
 setInterval(() => (fails = 0), 60000).unref();
 let messages; // MongoDB collection
 let push;
+let fcm;
+const calls = new Map(); // callId -> { room, name of caller }
 
 const app = express();
 const server = http.createServer(app);
@@ -34,7 +37,21 @@ function sendUsers(room) {
 
 const callRoom = (room) => `call:${room}`;
 const callIds = (room) => [...(io.sockets.adapter.rooms.get(callRoom(room)) || [])];
-const callStatus = (room) => io.to(room).emit('call-active', { count: callIds(room).length });
+const callStatus = (room) => {
+  const count = callIds(room).length;
+  io.to(room).emit('call-active', { count });
+  if (count) return;
+  // nobody left in the call: stop ringing on Android phones
+  for (const [id, call] of calls) if (call.room === room) calls.delete(id);
+  fcm.send(room, null, { type: 'cancel' }, 45).catch((err) => console.error(err.message));
+};
+
+// Decline button on the Android call screen. callId is random and only sent to that room's phones.
+app.post('/api/decline/:id', (req, res) => {
+  const call = calls.get(req.params.id);
+  if (call) io.to(callRoom(call.room)).emit('call-declined', 'Someone');
+  res.sendStatus(204);
+});
 
 io.on('connection', (socket) => {
   socket.on('join', async (data, ack) => {
@@ -74,6 +91,8 @@ io.on('connection', (socket) => {
     io.to(room).emit('message', msg);
     push.send(room, socket.data.endpoint, { title: `${name} (${room})`, body, tag: 'message' }, 3600)
       .catch((err) => console.error(err.message));
+    fcm.send(room, socket.data.token, { type: 'message', title: `${name} (${room})`, body }, 3600)
+      .catch((err) => console.error(err.message));
     try {
       await messages.insertOne({ ...msg, room });
     } catch (err) {
@@ -86,6 +105,16 @@ io.on('connection', (socket) => {
     if (!room) return;
     try {
       socket.data.endpoint = await push.save(subscription, room);
+    } catch (err) {
+      console.error(err.message);
+    }
+  });
+
+  socket.on('device-token', async (token) => {
+    const { room } = socket.data;
+    if (!room) return;
+    try {
+      socket.data.token = await fcm.save(token, room);
     } catch (err) {
       console.error(err.message);
     }
@@ -128,6 +157,10 @@ io.on('connection', (socket) => {
     push.send(room, socket.data.endpoint, {
       title: `Incoming ${video ? 'video' : 'audio'} call`, body: `${name} is calling in ${room}`, tag: 'call',
     }, 30).catch((err) => console.error(err.message));
+    const callId = crypto.randomUUID();
+    calls.set(callId, { room, name });
+    fcm.send(room, socket.data.token, { type: 'call', name, room, video: video ? '1' : '0', callId }, 45)
+      .catch((err) => console.error(err.message));
   });
   socket.on('disconnecting', () => {
     if (socket.rooms.has(callRoom(socket.data.room))) leaveCall();
@@ -153,6 +186,7 @@ const PORT = process.env.PORT || 3000;
   messages = client.db('nchat').collection('messages');
   await messages.createIndex({ room: 1, time: -1 });
   push = await setupPush(client.db('nchat'));
+  fcm = setupFcm(client.db('nchat'));
   server.listen(PORT, () => console.log(`Chat app: http://localhost:${PORT}`));
 })().catch((err) => {
   console.error('MongoDB connection failed:', err.message);
