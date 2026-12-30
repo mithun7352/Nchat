@@ -4,7 +4,15 @@
   const RTC = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
   const $ = (id) => document.getElementById(id);
   const peers = new Map(); // socket id -> { pc, box, queue }
-  let stream = null, starting = false;
+  let stream = null, starting = false, noAnswer;
+
+  function info(text) {
+    const el = document.createElement('div');
+    el.className = 'system';
+    el.textContent = text;
+    $('messages').append(el);
+    $('messages').scrollTop = $('messages').scrollHeight;
+  }
 
   function tile(label, media, muted) {
     const box = document.createElement('figure');
@@ -21,6 +29,7 @@
 
   function peer(id, name) {
     if (peers.has(id)) return peers.get(id);
+    clearTimeout(noAnswer); // someone answered
     const pc = new RTCPeerConnection(RTC);
     const remote = new MediaStream();
     const p = { pc, box: tile(name, remote, false), queue: Promise.resolve() };
@@ -47,6 +56,7 @@
 
   function end(tell = true) {
     if (!stream) return;
+    clearTimeout(noAnswer);
     if (tell) socket.emit('call-leave');
     [...peers.keys()].forEach(drop);
     stream.getTracks().forEach((t) => t.stop());
@@ -74,7 +84,10 @@
     tile('You', stream, true);
     socket.emit('call-join', (res) => {
       if (!res.ok) { end(false); alert(res.error); return; }
-      if (!res.peers.length) socket.emit('call-ring', video); // first caller rings the room
+      if (!res.peers.length) {
+        socket.emit('call-ring', video); // first caller rings the room
+        noAnswer = setTimeout(() => { info('No answer'); end(); }, 60000);
+      }
       res.peers.forEach(async ({ id, name }) => {
         const { pc } = peer(id, name);
         await pc.setLocalDescription(await pc.createOffer());
@@ -111,6 +124,10 @@
     if (!peers.has(id)) return;
     drop(id);
     if (!peers.size) end();
+  });
+  socket.on('call-declined', (name) => {
+    info(`${name} declined the call`);
+    if (!peers.size) end(); // nobody else is connected
   });
   socket.on('call-active', ({ count }) => {
     $('banner').hidden = !count || !!stream;

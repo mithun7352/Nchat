@@ -88,7 +88,10 @@
   socket.on('call-active', ({ count }) => count || stop()); // caller hung up
   socket.on('disconnect', stop);
   $('accept').onclick = () => $(video ? 'videoCall' : 'audioCall').click();
-  $('decline').onclick = stop;
+  $('decline').onclick = () => {
+    stop();
+    socket.emit('call-decline'); // tell the caller
+  };
   // joining the call in any way stops the ringing
   ['audioCall', 'videoCall'].forEach((id) => $(id).addEventListener('click', stop));
 })();

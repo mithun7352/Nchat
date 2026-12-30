@@ -117,6 +117,10 @@ io.on('connection', (socket) => {
     callStatus(room);
   }
   socket.on('call-leave', leaveCall);
+  socket.on('call-decline', () => {
+    const { room, name } = socket.data;
+    if (room) socket.to(callRoom(room)).emit('call-declined', name);
+  });
   socket.on('call-ring', (video) => {
     const { room, name } = socket.data;
     if (!room || !socket.rooms.has(callRoom(room))) return;
